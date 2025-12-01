@@ -12,17 +12,35 @@ import (
 
 // PINVerificationRequest represents a PIN verification request
 type PINVerificationRequest struct {
-	PIN string `json:"pin" binding:"required"`
+	KRAPIN         string `json:"KRAPIN"`
+	PIN            string `json:"pin"`
+	TaxpayerType   string `json:"TaxpayerType"`
+	TaxpayerID     string `json:"TaxpayerID"`
+	TaxpayerPIN    string `json:"TaxpayerPIN"`
+	Identification string `json:"IdentificationNumber"`
+}
+
+func (r PINVerificationRequest) value() string {
+	if r.KRAPIN != "" {
+		return r.KRAPIN
+	}
+	if r.PIN != "" {
+		return r.PIN
+	}
+	if r.TaxpayerPIN != "" {
+		return r.TaxpayerPIN
+	}
+	return ""
 }
 
 // PINVerificationResponse represents a PIN verification response
 type PINVerificationResponse struct {
-	PIN           string `json:"pin"`
-	IsValid       bool   `json:"isValid"`
-	TaxpayerName  string `json:"taxpayerName,omitempty"`
-	TaxpayerType  string `json:"taxpayerType,omitempty"`
-	Status        string `json:"status,omitempty"`
-	VerifiedAt    string `json:"verifiedAt"`
+	PIN          string `json:"kraPin"`
+	IsValid      bool   `json:"isValid"`
+	TaxpayerName string `json:"taxpayerName,omitempty"`
+	TaxpayerType string `json:"taxpayerType,omitempty"`
+	Status       string `json:"pinStatus,omitempty"`
+	VerifiedAt   string `json:"verifiedAt"`
 }
 
 // BatchPINRequest represents a batch PIN verification request
@@ -33,6 +51,7 @@ type BatchPINRequest struct {
 // TCCRequest represents a TCC check request
 type TCCRequest struct {
 	TCCNumber string `json:"tccNumber" binding:"required"`
+	KraPIN    string `json:"kraPIN" binding:"required"`
 }
 
 // TCCResponse represents a TCC check response
@@ -54,26 +73,35 @@ type BatchTCCRequest struct {
 
 // EslipRequest represents an e-slip validation request
 type EslipRequest struct {
-	Eslip string `json:"eslip" binding:"required"`
+	Eslip string `json:"EslipNumber" binding:"required"`
 }
 
 // EslipResponse represents an e-slip validation response
 type EslipResponse struct {
-	Eslip       string  `json:"eslip"`
+	Eslip       string  `json:"EslipNumber"`
 	IsValid     bool    `json:"isValid"`
 	Amount      float64 `json:"amount,omitempty"`
-	PayerPIN    string  `json:"payerPin,omitempty"`
+	PayerPIN    string  `json:"taxpayerPin,omitempty"`
 	PaymentDate string  `json:"paymentDate,omitempty"`
-	TaxType     string  `json:"taxType,omitempty"`
+	TaxType     string  `json:"obligationType,omitempty"`
 	Status      string  `json:"status,omitempty"`
 	VerifiedAt  string  `json:"verifiedAt"`
 }
 
 // NILReturnRequest represents a NIL return filing request
+type NilReturnPayload struct {
+	TaxpayerDetails struct {
+		TaxpayerPIN    string `json:"TaxpayerPIN" binding:"required"`
+		ObligationCode int    `json:"ObligationCode" binding:"required"`
+		Month          int    `json:"Month" binding:"required"`
+		Year           int    `json:"Year" binding:"required"`
+	} `json:"TAXPAYERDETAILS" binding:"required"`
+}
+
 type NILReturnRequest struct {
-	PIN          string `json:"pin" binding:"required"`
-	ObligationID string `json:"obligationId" binding:"required"`
-	Period       string `json:"period" binding:"required"`
+	PIN          string
+	ObligationID string
+	Period       string
 }
 
 // NILReturnResponse represents a NIL return filing response
@@ -89,17 +117,34 @@ type NILReturnResponse struct {
 
 // TaxpayerDetails represents taxpayer details
 type TaxpayerDetails struct {
-	PIN          string           `json:"pin"`
-	FirstName    string           `json:"firstName,omitempty"`
-	LastName     string           `json:"lastName,omitempty"`
-	BusinessName string           `json:"businessName,omitempty"`
-	TaxpayerType string           `json:"taxpayerType"`
-	Status       string           `json:"status"`
-	Email        string           `json:"email,omitempty"`
-	PhoneNumber  string           `json:"phoneNumber,omitempty"`
-	Address      string           `json:"address,omitempty"`
-	Obligations  []TaxObligation  `json:"obligations,omitempty"`
-	RetrievedAt  string           `json:"retrievedAt"`
+	PIN          string          `json:"pin"`
+	FirstName    string          `json:"firstName,omitempty"`
+	LastName     string          `json:"lastName,omitempty"`
+	BusinessName string          `json:"businessName,omitempty"`
+	TaxpayerType string          `json:"taxpayerType"`
+	Status       string          `json:"status"`
+	Email        string          `json:"email,omitempty"`
+	PhoneNumber  string          `json:"phoneNumber,omitempty"`
+	Address      string          `json:"address,omitempty"`
+	Obligations  []TaxObligation `json:"obligations,omitempty"`
+	RetrievedAt  string          `json:"retrievedAt"`
+}
+
+func respondSuccess(c *gin.Context, data interface{}) {
+	c.JSON(http.StatusOK, gin.H{
+		"responseCode": "70000",
+		"responseDesc": "Successful",
+		"status":       "OK",
+		"responseData": data,
+	})
+}
+
+func respondError(c *gin.Context, message string) {
+	c.JSON(http.StatusBadRequest, gin.H{
+		"ErrorCode":    "70001",
+		"ErrorMessage": message,
+		"RequestId":    fmt.Sprintf("mock-%d", time.Now().UnixNano()),
+	})
 }
 
 // TaxObligation represents a tax obligation
@@ -115,35 +160,27 @@ type TaxObligation struct {
 func verifyPIN(c *gin.Context) {
 	var req PINVerificationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid request body",
-			"code":  "INVALID_REQUEST",
-		})
+		respondError(c, "Invalid request body")
 		return
 	}
 
 	// Validate PIN format (P + 9 digits + letter)
-	if !isValidPINFormat(req.PIN) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid PIN format",
-			"code":  "INVALID_PIN_FORMAT",
-		})
+	pin := strings.ToUpper(req.value())
+	if !isValidPINFormat(pin) {
+		respondError(c, "Invalid PIN format")
 		return
 	}
 
 	// Generate mock response
-	response := generatePINResponse(req.PIN)
-	c.JSON(http.StatusOK, response)
+	response := generatePINResponse(pin)
+	respondSuccess(c, response)
 }
 
 // Verify PINs batch endpoint
 func verifyPINsBatch(c *gin.Context) {
 	var req BatchPINRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid request body",
-			"code":  "INVALID_REQUEST",
-		})
+		respondError(c, "Invalid request body")
 		return
 	}
 
@@ -154,7 +191,7 @@ func verifyPINsBatch(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	respondSuccess(c, gin.H{
 		"results": results,
 		"total":   len(results),
 	})
@@ -164,34 +201,31 @@ func verifyPINsBatch(c *gin.Context) {
 func checkTCC(c *gin.Context) {
 	var req TCCRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid request body",
-			"code":  "INVALID_REQUEST",
-		})
+		respondError(c, "Invalid request body")
 		return
 	}
 
 	// Validate TCC format
 	if !isValidTCCFormat(req.TCCNumber) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid TCC format",
-			"code":  "INVALID_TCC_FORMAT",
-		})
+		respondError(c, "Invalid TCC format")
+		return
+	}
+
+	if !isValidPINFormat(req.KraPIN) {
+		respondError(c, "Invalid PIN format")
 		return
 	}
 
 	response := generateTCCResponse(req.TCCNumber)
-	c.JSON(http.StatusOK, response)
+	response.PIN = strings.ToUpper(req.KraPIN)
+	respondSuccess(c, response)
 }
 
 // Check TCCs batch endpoint
 func checkTCCsBatch(c *gin.Context) {
 	var req BatchTCCRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid request body",
-			"code":  "INVALID_REQUEST",
-		})
+		respondError(c, "Invalid request body")
 		return
 	}
 
@@ -202,7 +236,7 @@ func checkTCCsBatch(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	respondSuccess(c, gin.H{
 		"results": results,
 		"total":   len(results),
 	})
@@ -212,39 +246,36 @@ func checkTCCsBatch(c *gin.Context) {
 func validateEslip(c *gin.Context) {
 	var req EslipRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid request body",
-			"code":  "INVALID_REQUEST",
-		})
+		respondError(c, "Invalid request body")
 		return
 	}
 
 	response := generateEslipResponse(req.Eslip)
-	c.JSON(http.StatusOK, response)
+	respondSuccess(c, response)
 }
 
 // File NIL return endpoint
 func fileNILReturn(c *gin.Context) {
-	var req NILReturnRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid request body",
-			"code":  "INVALID_REQUEST",
-		})
+	var payload NilReturnPayload
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		respondError(c, "Invalid request body")
 		return
 	}
 
-	// Validate PIN format
-	if !isValidPINFormat(req.PIN) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid PIN format",
-			"code":  "INVALID_PIN_FORMAT",
-		})
+	pin := strings.ToUpper(payload.TaxpayerDetails.TaxpayerPIN)
+	if !isValidPINFormat(pin) {
+		respondError(c, "Invalid PIN format")
 		return
+	}
+
+	req := NILReturnRequest{
+		PIN:          pin,
+		ObligationID: fmt.Sprintf("%d", payload.TaxpayerDetails.ObligationCode),
+		Period:       fmt.Sprintf("%04d%02d", payload.TaxpayerDetails.Year, payload.TaxpayerDetails.Month),
 	}
 
 	response := generateNILReturnResponse(req)
-	c.JSON(http.StatusOK, response)
+	respondSuccess(c, response)
 }
 
 // Get taxpayer details endpoint
@@ -252,31 +283,30 @@ func getTaxpayerDetails(c *gin.Context) {
 	pin := c.Param("pin")
 
 	if !isValidPINFormat(pin) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid PIN format",
-			"code":  "INVALID_PIN_FORMAT",
-		})
+		respondError(c, "Invalid PIN format")
 		return
 	}
 
 	response := generateTaxpayerDetails(pin, true)
-	c.JSON(http.StatusOK, response)
+	respondSuccess(c, response)
 }
 
 // Get tax obligations endpoint
 func getTaxObligations(c *gin.Context) {
-	pin := c.Param("pin")
-
+	var req struct {
+		TaxPayerPin string `json:"taxPayerPin"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		req.TaxPayerPin = c.Param("pin")
+	}
+	pin := strings.ToUpper(req.TaxPayerPin)
 	if !isValidPINFormat(pin) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid PIN format",
-			"code":  "INVALID_PIN_FORMAT",
-		})
+		respondError(c, "Invalid PIN format")
 		return
 	}
 
 	obligations := generateTaxObligations()
-	c.JSON(http.StatusOK, gin.H{
+	respondSuccess(c, gin.H{
 		"pin":         pin,
 		"obligations": obligations,
 		"total":       len(obligations),
@@ -510,4 +540,12 @@ func hashString(s string) int {
 		hash = (hash*31 + int(char)) % 1000000007
 	}
 	return hash
+}
+
+// OAuth token endpoint response
+func generateToken(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"access_token": fmt.Sprintf("mock-token-%d", time.Now().UnixNano()),
+		"expires_in":   "3599",
+	})
 }
