@@ -12,11 +12,11 @@ import (
 )
 
 var (
-	port           = flag.Int("port", 8080, "Server port")
-	delayMin       = flag.Int("delay-min", 0, "Minimum response delay in milliseconds")
-	delayMax       = flag.Int("delay-max", 0, "Maximum response delay in milliseconds")
-	errorRate      = flag.Float64("error-rate", 0.0, "Random error rate (0.0 to 1.0)")
-	enableLogging  = flag.Bool("log", true, "Enable request logging")
+	port          = flag.Int("port", 8080, "Server port")
+	delayMin      = flag.Int("delay-min", 0, "Minimum response delay in milliseconds")
+	delayMax      = flag.Int("delay-max", 0, "Maximum response delay in milliseconds")
+	errorRate     = flag.Float64("error-rate", 0.0, "Random error rate (0.0 to 1.0)")
+	enableLogging = flag.Bool("log", true, "Enable request logging")
 )
 
 func main() {
@@ -45,24 +45,35 @@ func main() {
 	router.GET("/health", healthCheck)
 	router.GET("/", healthCheck)
 
+	// Token endpoint
+	router.GET("/v1/token/generate", generateToken)
+	router.GET("/oauth/v1/generate", generateToken)
+
 	// PIN verification endpoints
+	router.POST("/checker/v1/pinbypin", verifyPIN)
+	router.POST("/checker/v1/pin", verifyPIN)
 	router.POST("/api/v1/verify-pin", verifyPIN)
+	router.POST("/checker/v1/pins", verifyPINsBatch)
 	router.POST("/api/v1/verify-pins", verifyPINsBatch)
 
 	// TCC verification endpoints
+	router.POST("/v1/kra-tcc/validate", checkTCC)
 	router.POST("/api/v1/check-tcc", checkTCC)
 	router.POST("/api/v1/check-tccs", checkTCCsBatch)
 
 	// E-slip validation endpoint
+	router.POST("/payment/checker/v1/eslip", validateEslip)
 	router.POST("/api/v1/validate-eslip", validateEslip)
 
 	// NIL return filing endpoint
+	router.POST("/dtd/return/v1/nil", fileNILReturn)
 	router.POST("/api/v1/file-nil-return", fileNILReturn)
 
 	// Taxpayer details endpoint
 	router.GET("/api/v1/taxpayer/:pin", getTaxpayerDetails)
 
 	// Tax obligations endpoint
+	router.POST("/dtd/checker/v1/obligation", getTaxObligations)
 	router.GET("/api/v1/taxpayer/:pin/obligations", getTaxObligations)
 
 	// Admin endpoints for testing
@@ -136,8 +147,8 @@ func errorMiddleware() gin.HandlerFunc {
 				})
 			case 2:
 				c.JSON(http.StatusTooManyRequests, gin.H{
-					"error": "Rate limit exceeded",
-					"code":  "RATE_LIMIT_EXCEEDED",
+					"error":      "Rate limit exceeded",
+					"code":       "RATE_LIMIT_EXCEEDED",
 					"retryAfter": 60,
 				})
 			}
@@ -161,10 +172,10 @@ func healthCheck(c *gin.Context) {
 // Get server configuration (admin endpoint)
 func getConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
-		"port":         *port,
-		"delayMin":     *delayMin,
-		"delayMax":     *delayMax,
-		"errorRate":    *errorRate,
+		"port":          *port,
+		"delayMin":      *delayMin,
+		"delayMax":      *delayMax,
+		"errorRate":     *errorRate,
 		"enableLogging": *enableLogging,
 	})
 }
